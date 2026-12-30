@@ -1,97 +1,160 @@
 (function () {
   'use strict';
   var $ = function (s, el) { return (el || document).querySelector(s); };
+  var all = function (s) { return [].slice.call(document.querySelectorAll(s)); };
   var clamp = function (v, a, b) { return v < a ? a : v > b ? b : v; };
-  var calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var root = document.documentElement;
 
-  /* ---------- зуб собирается при прокрутке ---------- */
-  var N = 54, FW = 1440, FH = 900, MW = 720;   // m/ это середина того же кадра
+  /* ---------- первый экран: зуб собирается при прокрутке ---------- */
+  var N = 54, FW = 1440, FH = 900;             // размер кадра; в m/ те же кадры, но 1080x675 для телефона
+  var L = 80, R = 1306, T = 195, B = 862;                 // где в кадре d/ бывает модель за всю анимацию
+  var BG = '30,27,78';                                    // --scene, фон кадров
+  var marks = [0.13, 0.45, 0.645, 0.87];                  // когда меняется подпись
   var hero = $('[data-hero]'), stage = $('.stage'), cv = $('canvas', stage), ctx = cv.getContext('2d');
-  var poster = $('.poster'), steps = [].slice.call(document.querySelectorAll('.step'));
-  var small = matchMedia('(max-width: 470px)').matches;
-  var dir = small ? 'frames/m/' : 'frames/d/', fw = small ? MW : FW;
-  var frames = [], cur = 0, want = 0, W = 0, H = 0, dpr = 1, raf = 0, grads = null;
-  var marks = [0.13, 0.45, 0.645, 0.87];       // когда меняется подпись
+  var steps = all('.step'), textBox = $('.steps'), pager = $('[data-marks]'), facts = $('.facts'), tabs = all('[data-marks] button');
+  var side = matchMedia('(min-width: 1000px), (max-height: 519px) and (orientation: landscape)');   // текст слева, модель справа
+  var frames = [], gen = 0, dir = '', cur = 0, want = 0, W = 0, H = 0, raf = 0, step = 0, fade = 0, grads = [], box = null;
 
-  function load(i) {
+  function load(i, g) {
     return new Promise(function (ok) {
       var im = new Image();
-      im.onload = function () { frames[i] = im; if (Math.abs(i - cur) < 2 || !poster.hidden) paint(); ok(); };
+      im.onload = function () { if (g === gen) { frames[i] = im; if (!raf) paint(); } ok(); };
       im.onerror = ok;
       im.src = dir + (i < 10 ? '0' : '') + i + '.webp';
     });
   }
-  function near(i, d) { for (; i >= 0 && i < N; i += d) if (frames[i]) return i; return -1; }
+  function loadAll() {
+    var g = ++gen, order = [0], step, i, next = 0;
+    frames = [];
+    // сначала редкие кадры, потом все остальные
+    for (step = 8; step >= 1; step /= 2) for (i = 0; i < N; i += step) if (order.indexOf(i) < 0) order.push(i);
+    var work = function () { if (g === gen && next < order.length) load(order[next++], g).then(work); };
+    for (i = 0; i < 5; i++) work();
+  }
 
-  var cta = $('.cta'), top = 0;
-  // модель стоит между подписью и кнопкой
-  function box() {
-    var s, x, y, c = cta.offsetTop;
-    top = 0;
-    if (H < 520) { s = H / 900; x = W * 0.7 - fw * s / 2; y = (H - FH * s) / 2; }
-    else if (W < 1000) {
-      steps.forEach(function (e) { top = Math.max(top, e.parentNode.offsetTop + e.offsetHeight); });
-      s = Math.min(small ? 0.66 : W / 1150, (c - top) / 720);
-      if (small) s = Math.max(s, W / fw);
-      x = (W - fw * s) / 2; y = c - 880 * s - Math.max(0, c - top - 660 * s) * 0.12;
-    } else { s = Math.min(W / 1440, H / 900) * 0.79; x = (W - fw * s) / 2; y = c - 8 - 875 * s; }
-    return { w: fw * s, h: FH * s, x: x, y: y };
+  function layout() {
+    var s, x, y, ends = [], top = 0, a, tr;
+    if (side.matches) {
+      a = H - facts.offsetHeight;                         // свободная высота над строкой фактов
+      tr = textBox.offsetLeft + textBox.offsetWidth + (H < 480 ? 12 : 32);
+      s = Math.min((W - 28 - tr) / (R - L), a / (B - T + 110));
+      x = tr + (W - 28 - tr - (R - L) * s) * 0.5 - L * s;
+      y = a - B * s - (a - (B - T) * s) * 0.42;
+    } else {
+      ends = steps.map(function (e) { return textBox.offsetTop + e.offsetTop + e.offsetHeight + 4; });
+      top = Math.max.apply(null, ends);
+      var c = pager.offsetTop - 10;
+      a = c - top - 14;
+      // начало и конец видны целиком, в середине крайние зубы могут уйти за край экрана
+      s = Math.min(0.72, a / (B - T), (W - 16) / 950);
+      x = W / 2 - 690 * s;
+      y = c - B * s - (a - (B - T) * s) * 0.45;
+    }
+    return { s: s, x: x, y: y, ends: ends };
   }
   function size() {
-    W = stage.clientWidth; H = stage.clientHeight; dpr = Math.min(devicePixelRatio || 1, 2);
+    W = stage.clientWidth; H = stage.clientHeight;
+    var dpr = Math.min(devicePixelRatio || 1, 2);
     cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    var b = box(), c0 = 'rgba(169,198,184,1)', c1 = 'rgba(169,198,184,0)';
+    var b = box = layout(), s = b.s, d = W > 520 ? 'frames/d/' : 'frames/m/';
+    b.w = FW * s; b.h = FH * s;
+    var c0 = 'rgba(' + BG + ',1)', c1 = 'rgba(' + BG + ',0)';
     var mk = function (x0, y0, x1, y1) { var g = ctx.createLinearGradient(x0, y0, x1, y1); g.addColorStop(0, c0); g.addColorStop(1, c1); return g; };
-    // края кадра растворяются в фоне
-    var e = Math.min(70, b.w * 0.05);
-    var f = Math.max(b.y, top + 4);
-    grads = [[c0, 0, 0, W, f + 1], [mk(0, f, 0, f + b.h * 0.12), 0, f, W, b.h * 0.12 + 1], [mk(0, b.y + b.h, 0, b.y + b.h - 40), 0, b.y + b.h - 40, W, 41]];
-    if (b.x > -2) grads.push([mk(b.x, 0, b.x + e, 0), b.x - 1, b.y, e + 1, b.h], [mk(b.x + b.w, 0, b.x + b.w - e, 0), b.x + b.w - e, b.y, e + 1, b.h]);
+    // края кадра растворяются в фоне, верх растворяется под подписью (см. paint)
+    var e = 24;
+    b.h1 = Math.min(56, b.h * 0.1); b.top = mk(0, 0, 0, b.h1);
+    grads = [[mk(0, b.y + b.h, 0, b.y + b.h - e), 0, b.y + b.h - e, W, e + 1]];
+    if (b.x > -2) grads.push([mk(b.x, 0, b.x + e, 0), b.x - 1, 0, e + 1, H]);
+    if (b.x + b.w < W + 2) grads.push([mk(b.x + b.w, 0, b.x + b.w - e, 0), b.x + b.w - e, 0, e + 1, H]);
+    fade = b.ends[step] || 0;
+    if (d !== dir) { dir = d; loadAll(); }
     paint();
   }
+  function nearest(i) { for (var k = 0; k < N; k++) { if (frames[i - k]) return i - k; if (frames[i + k]) return i + k; } return -1; }
   function paint() {
-    var a = near(Math.floor(cur), -1), z = near(Math.ceil(cur), 1);
-    if (a < 0) a = z; if (z < 0) z = a; if (a < 0 || !grads) return;
-    var b = box(), k = a === z ? 0 : (cur - a) / (z - a);
-    ctx.globalAlpha = 1; ctx.fillStyle = '#A9C6B8'; ctx.fillRect(0, 0, W, H);
+    if (!box) return;
+    var a = Math.floor(cur), k = cur - a, b = box;
+    ctx.globalAlpha = 1; ctx.fillStyle = 'rgb(' + BG + ')'; ctx.fillRect(0, 0, W, H);
+    // смешиваем соседние кадры только на ходу; если какого-то ещё нет, берём один ближайший
+    if (k < 0.02 || !frames[a] || !frames[a + 1]) { a = nearest(Math.round(cur)); k = 0; }
+    if (a < 0) return;
     ctx.drawImage(frames[a], b.x, b.y, b.w, b.h);
-    if (k > 0.02) { ctx.globalAlpha = k; ctx.drawImage(frames[z], b.x, b.y, b.w, b.h); ctx.globalAlpha = 1; }
+    if (k) { ctx.globalAlpha = k; ctx.drawImage(frames[a + 1], b.x, b.y, b.w, b.h); ctx.globalAlpha = 1; }
     grads.forEach(function (g) { ctx.fillStyle = g[0]; ctx.fillRect(g[1], g[2], g[3], g[4]); });
-    poster.hidden = true;
+    var f = Math.max(b.y, fade);
+    ctx.fillStyle = 'rgb(' + BG + ')'; ctx.fillRect(0, 0, W, f + 1);
+    ctx.save(); ctx.translate(0, f); ctx.fillStyle = b.top; ctx.fillRect(0, 0, W, b.h1); ctx.restore();
   }
   function tick() {
     raf = 0;
-    var d = want - cur;
-    cur = Math.abs(d) < 0.02 ? want : cur + d * 0.22;
+    var d = want - cur, t = box.ends[step] || 0, u = t - fade;
+    cur = Math.abs(d) < 0.05 ? want : cur + d * 0.22;
+    fade = Math.abs(u) < 1 ? t : fade + u * 0.2;
     paint();
-    if (cur !== want) raf = requestAnimationFrame(tick);
+    if (cur !== want || fade !== t) raf = requestAnimationFrame(tick);
   }
+  // p от 0 до 1: сколько пройдено по первому экрану
+  function run() { return (hero.offsetHeight - H) * 0.95; }
+  function start() { return hero.getBoundingClientRect().top + pageYOffset - parseFloat(getComputedStyle(stage).top); }
   function onScroll() {
-    var r = hero.getBoundingClientRect(), p = clamp(-r.top / (r.height - H || 1), 0, 1);
-    p = clamp(p / 0.95, 0, 1);
-    want = Math.round(p * (N - 1));   // в покое всегда целый кадр, без двоения
-    var n = 0; marks.forEach(function (m) { if (p > m) n++; });
+    var p = clamp((pageYOffset - start()) / (run() || 1), 0, 1), n = 0;
+    want = Math.round(p * (N - 1));                       // в покое всегда целый кадр, без двоения
+    marks.forEach(function (m) { if (p > m) n++; });
     steps.forEach(function (s, i) { s.classList.toggle('on', i === n); });
-    if (!raf) raf = requestAnimationFrame(tick);
+    step = n;
+    tabs.forEach(function (t, i) {
+      t.style.setProperty('--k', clamp((p - marks[i]) / (marks[i + 1] - marks[i]), 0, 1).toFixed(3));
+      t.classList.toggle('now', n === i + 1);
+    });
+    if (!raf && (cur !== want || fade !== (box.ends[step] || 0))) raf = requestAnimationFrame(tick);
   }
-  if (calm) {
-    poster.src = 'images/teeth.webp';
-    poster.alt = 'Прозрачная модель челюсти: имплант стоит в ряду зубов';
-  } else {
+  if (root.classList.contains('anim')) {
+    var redo = function () { size(); onScroll(); };
     addEventListener('scroll', onScroll, { passive: true });
-    addEventListener('resize', function () { size(); onScroll(); });
-    size(); onScroll();
-    // сначала редкие кадры, потом все остальные
-    var order = [0], step, i;
-    for (step = 8; step >= 1; step /= 2) for (i = 0; i < N; i += step) if (order.indexOf(i) < 0) order.push(i);
-    order.push(N - 1);
-    var next = 0, work = function () { if (next < order.length) load(order[next++]).then(work); };
-    for (i = 0; i < 5; i++) work();
+    addEventListener('resize', redo);
+    redo();
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(redo);
+    tabs.forEach(function (t) { t.addEventListener('click', function () { scrollTo({ top: start() + run() * t.dataset.p, behavior: 'smooth' }); }); });
+  }
+
+  /* ---------- меню, текущий раздел, нижняя панель ---------- */
+  var menu = $('#menu'), burger = $('[data-burger]'), dock = $('[data-dock]'), rest = [$('main'), $('footer')];
+  var busy = {};
+  function dockState() { dock.classList.toggle('off', menu.classList.contains('open') || busy.zapis || busy.kontakty || false); }
+  function toggle(open) {
+    menu.classList.toggle('open', open); root.classList.toggle('locked', open);
+    burger.textContent = open ? 'Закрыть' : 'Меню'; burger.setAttribute('aria-expanded', open);
+    rest.forEach(function (e) { e.inert = open; });
+    dockState();
+  }
+  burger.addEventListener('click', function () {
+    var open = !menu.classList.contains('open');
+    if (open && $('[data-top]').getBoundingClientRect().top > 0) scrollTo({ top: $('.demo').offsetHeight, behavior: 'instant' });
+    toggle(open);
+  });
+  menu.addEventListener('click', function (e) { if (e.target.closest('a') && menu.classList.contains('open')) toggle(false); });
+  $('.top .brand').addEventListener('click', function () { toggle(false); });
+  addEventListener('keydown', function (e) { if (e.key === 'Escape' && menu.classList.contains('open')) { toggle(false); burger.focus(); } });
+  matchMedia('(min-width: 1000px)').addEventListener('change', function () { toggle(false); });
+  if ('IntersectionObserver' in window) {
+    var links = all('.menu > a');
+    var spy = new IntersectionObserver(function (es) {
+      es.forEach(function (e) {
+        links.forEach(function (a) {
+          if (a.hash !== '#' + e.target.id) return;
+          if (e.isIntersecting) a.setAttribute('aria-current', 'true'); else a.removeAttribute('aria-current');
+        });
+      });
+    }, { rootMargin: '-40% 0px -59% 0px' });
+    links.forEach(function (a) { spy.observe($(a.hash)); });
+    var hide = new IntersectionObserver(function (es) { es.forEach(function (e) { busy[e.target.id] = e.isIntersecting; }); dockState(); }, { rootMargin: '0px 0px -90px 0px' });
+    hide.observe($('#zapis')); hide.observe($('#kontakty'));
   }
 
   /* ---------- схема зубов ---------- */
   var svg = $('[data-teeth]'), NS = 'http://www.w3.org/2000/svg', chosen = null;
+  var under = document.createElementNS(NS, 'g'); svg.appendChild(under);   // области для пальца, лежат под зубами
   // ширина и глубина зубов от центра к краю
   var up = [[33, 25], [26, 23], [29, 28], [27, 32], [27, 32], [36, 37], [34, 36], [29, 32]];
   var lo = [[21, 22], [23, 23], [27, 27], [27, 29], [28, 30], [39, 35], [37, 34], [32, 32]];
@@ -114,7 +177,9 @@
       (s < 0 ? out.slice().reverse() : out).forEach(function (o) {
         var i = o[3], z = o[2], num = (top ? (s > 0 ? 1 : 2) : (s > 0 ? 4 : 3)) + '' + (i + 1);
         var ang = s * o[1] + (top ? 0 : 180), side = s > 0 ? 'справа' : 'слева';
-        var g = el('g', { 'class': 'tooth', role: 'button', tabindex: 0, 'aria-pressed': 'false', transform: 'translate(' + (200 + s * o[0][0]) + ' ' + (cy + o[0][1]) + ') rotate(' + ang + ')' }, svg);
+        var pos = 'translate(' + (200 + s * o[0][0]) + ' ' + (cy + o[0][1]) + ') rotate(' + ang + ')';
+        el('rect', { 'class': 'hit', 'data-n': num, x: -Math.max(z[0], 28) / 2, y: -30, width: Math.max(z[0], 28), height: 60, transform: pos }, under);
+        var g = el('g', { 'class': 'tooth', role: 'button', tabindex: 0, 'aria-pressed': 'false', transform: pos }, svg);
         g.dataset.n = num; g.dataset.t = (top ? 'верхний' : 'нижний') + ' ' + side + ', ' + ord[i] + ' от центра';
         g.setAttribute('aria-label', 'Зуб ' + num + ', ' + g.dataset.t);
         el('path', { d: shape(z[0], z[1], i) }, g);
@@ -127,13 +192,14 @@
   el('text', { x: 200, y: 150 }, svg).textContent = 'Верх'; el('text', { x: 200, y: 362 }, svg).textContent = 'Низ';
   var tag = el('text', { x: 200, y: 262, 'class': 'tag' }, svg);
 
-  var msg = $('[data-msg]'), note = $('[data-note]');
+  var msg = $('[data-msg]'), note = $('[data-note]'), picked = $('[data-picked]');
   function build() {
     var w = $('[data-what] input:checked'), s = 'Здравствуйте! Хочу записаться на бесплатную консультацию.';
     var z = chosen ? ' ' + chosen.dataset.n + ' (' + chosen.dataset.t + ')' : '';
     if (w) s += ' ' + w.value.replace('#', z).replace('@', z && ', особенно зуб' + z);
     else if (z) s += ' Беспокоит зуб' + z + '.';
-    tag.textContent = chosen ? 'Зуб ' + chosen.dataset.n : '';
+    tag.textContent = chosen ? chosen.dataset.n : '';
+    picked.hidden = !chosen; if (chosen) $('span', picked).textContent = 'Зуб ' + chosen.dataset.n;
     msg.textContent = s + ' Когда можно прийти?';
   }
   function pick(g) {
@@ -143,9 +209,20 @@
     if (chosen) chosen.setAttribute('aria-pressed', 'true');
     build();
   }
-  svg.addEventListener('click', function (e) { pick(e.target.closest('.tooth')); });
+  svg.addEventListener('click', function (e) {
+    var h = e.target.closest('.hit');
+    pick(h ? $('.tooth[data-n="' + h.dataset.n + '"]', svg) : e.target.closest('.tooth'));
+  });
+  $('button', picked).addEventListener('click', function () { var g = chosen; pick(g); g.focus({ preventScroll: true }); });
   svg.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(e.target.closest('.tooth')); } });
   $('[data-what]').addEventListener('change', build);
+  // повторное нажатие снимает ответ
+  var last = null;
+  $('[data-what]').addEventListener('click', function (e) {
+    if (e.target.name !== 'w') return;
+    if (last === e.target && e.detail !== 0) { e.target.checked = false; last = null; build(); } else last = e.target;
+  });
+  build();   // браузер мог запомнить выбор после «назад»
 
   $('[data-send]').addEventListener('click', function (e) {
     var t = document.createElement('textarea'), ok = false;
@@ -160,14 +237,31 @@
   });
 
   /* ---------- рентген ---------- */
-  var sl = $('[data-slider]'), inp = $('input', sl);
-  var set = function (v) { sl.style.setProperty('--x', v + '%'); };
-  inp.addEventListener('input', function () { set(inp.value); });
-  // тянуть можно с любого места картинки; вертикальный жест листает страницу и ползунок не трогает
-  var from = null, on = false;
-  var put = function (e) { var r = sl.getBoundingClientRect(); inp.value = clamp((e.clientX - r.left) / r.width * 100, 0, 100); set(inp.value); };
-  sl.addEventListener('pointerdown', function (e) { from = e.clientX; on = e.pointerType === 'mouse'; if (on) { sl.setPointerCapture(e.pointerId); put(e); } });
-  sl.addEventListener('pointermove', function (e) { if (from === null) return; if (!on && Math.abs(e.clientX - from) > 6) on = true; if (on) put(e); });
-  sl.addEventListener('pointerup', function (e) { if (from !== null) put(e); from = null; });
-  sl.addEventListener('pointercancel', function () { from = null; });
+  var sl = $('[data-slider]'), inp = $('input', sl), labL = $('.lab.l', sl), labR = $('.lab.r', sl);
+  function show() {
+    var w = sl.clientWidth, v = +inp.value;
+    sl.style.setProperty('--x', v + '%');
+    labL.classList.toggle('off', w * v / 100 < 110); labR.classList.toggle('off', w * (100 - v) / 100 < 110);
+  }
+  inp.addEventListener('input', show); show();
+  // тянуть можно с любого места картинки; вертикальный жест листает страницу и линию не двигает
+  var from = null, on = false, was = 0;
+  function put(e) { var r = sl.getBoundingClientRect(); inp.value = clamp((e.clientX - r.left) / r.width * 100, 0, 100); show(); }
+  sl.addEventListener('pointerdown', function (e) {
+    if (e.button) return;
+    from = [e.clientX, e.clientY]; was = inp.value; on = e.pointerType === 'mouse';
+    if (on) { sl.setPointerCapture(e.pointerId); put(e); }
+  });
+  sl.addEventListener('pointermove', function (e) {
+    if (!from) return;
+    var dx = Math.abs(e.clientX - from[0]), dy = Math.abs(e.clientY - from[1]);
+    if (!on && dy > 6 && dy >= dx) { from = null; return; }
+    if (!on && dx > 8 && dx > dy * 1.3) { on = true; sl.setPointerCapture(e.pointerId); }
+    if (on) put(e);
+  });
+  sl.addEventListener('pointerup', function (e) {
+    if (from && (on || Math.hypot(e.clientX - from[0], e.clientY - from[1]) < 6)) put(e);
+    from = null; on = false;
+  });
+  sl.addEventListener('pointercancel', function () { if (from) { inp.value = was; show(); } from = null; on = false; });
 })();
