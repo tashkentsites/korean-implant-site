@@ -5,15 +5,14 @@
   var clamp = function (v, a, b) { return v < a ? a : v > b ? b : v; };
   var root = document.documentElement;
 
-  /* ---------- первый экран: зуб собирается при прокрутке ---------- */
-  var N = 54, FW = 1440, FH = 900;             // размер кадра; в m/ те же кадры, но 1080x675 для телефона
-  var L = 80, R = 1306, T = 195, B = 862;                 // где в кадре d/ бывает модель за всю анимацию
-  var BG = '30,27,78';                                    // --scene, фон кадров
-  var marks = [0.13, 0.45, 0.645, 0.87];                  // когда меняется подпись
+  /* ---------- первый экран: модель с прозрачным фоном стоит перед большим словом ---------- */
+  var N = 54, FW = 1440, FH = 900;                        // размер кадра; в m/ те же кадры, но 1080x675 для телефона
+  var TOP = 170, BOT = 880, MID = 722, END = 232;                    // где в кадре зубы сверху, край подставки и имплант
+  var marks = [0.13, 0.45, 0.73, 0.89];                  // когда меняется слово
   var hero = $('[data-hero]'), stage = $('.stage'), cv = $('canvas', stage), ctx = cv.getContext('2d');
-  var steps = all('.step'), textBox = $('.steps'), pager = $('[data-marks]'), facts = $('.facts'), tabs = all('[data-marks] button');
-  var side = matchMedia('(min-width: 1000px), (max-height: 519px) and (orientation: landscape)');   // текст слева, модель справа
-  var frames = [], gen = 0, dir = '', cur = 0, want = 0, W = 0, H = 0, raf = 0, step = 0, fade = 0, grads = [], box = null;
+  var steps = all('.step'), says = all('.say'), tabs = all('[data-marks] button');
+  var wide = matchMedia('(min-width: 1000px), (max-height: 519px) and (orientation: landscape)');
+  var frames = [], gen = 0, dir = '', cur = 0, want = 0, W = 0, H = 0, raf = 0, floor = 0, top = 0, heads = all('.step .big');
 
   function load(i, g) {
     return new Promise(function (ok) {
@@ -31,83 +30,72 @@
     var work = function () { if (g === gen && next < order.length) load(order[next++], g).then(work); };
     for (i = 0; i < 5; i++) work();
   }
-
-  function layout() {
-    var s, x, y, ends = [], top = 0, a, tr;
-    if (side.matches) {
-      a = H - facts.offsetHeight;                         // свободная высота над строкой фактов
-      tr = textBox.offsetLeft + textBox.offsetWidth + (H < 480 ? 12 : 32);
-      s = Math.min((W - 28 - tr) / (R - L), a / (B - T + 110));
-      x = tr + (W - 28 - tr - (R - L) * s) * 0.5 - L * s;
-      y = a - B * s - (a - (B - T) * s) * 0.42;
-    } else {
-      ends = steps.map(function (e) { return textBox.offsetTop + e.offsetTop + e.offsetHeight + 4; });
-      top = Math.max.apply(null, ends);
-      var c = pager.offsetTop - 10;
-      a = c - top - 14;
-      // начало и конец видны целиком, в середине крайние зубы могут уйти за край экрана
-      s = Math.min(0.72, a / (B - T), (W - 16) / 950);
-      x = W / 2 - 690 * s;
-      y = c - B * s - (a - (B - T) * s) * 0.45;
-    }
-    return { s: s, x: x, y: y, ends: ends };
-  }
   function size() {
     W = stage.clientWidth; H = stage.clientHeight;
-    var dpr = Math.min(devicePixelRatio || 1, 2);
+    var dpr = Math.min(devicePixelRatio || 1, 2), d = W > 520 ? 'frames/d/' : 'frames/m/';
     cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    var b = box = layout(), s = b.s, d = W > 520 ? 'frames/d/' : 'frames/m/';
-    b.w = FW * s; b.h = FH * s;
-    var c0 = 'rgba(' + BG + ',1)', c1 = 'rgba(' + BG + ',0)';
-    var mk = function (x0, y0, x1, y1) { var g = ctx.createLinearGradient(x0, y0, x1, y1); g.addColorStop(0, c0); g.addColorStop(1, c1); return g; };
-    // края кадра растворяются в фоне, верх растворяется под подписью (см. paint)
-    var e = 24;
-    b.h1 = Math.min(56, b.h * 0.1); b.top = mk(0, 0, 0, b.h1);
-    grads = [[mk(0, b.y + b.h, 0, b.y + b.h - e), 0, b.y + b.h - e, W, e + 1]];
-    if (b.x > -2) grads.push([mk(b.x, 0, b.x + e, 0), b.x - 1, 0, e + 1, H]);
-    if (b.x + b.w < W + 2) grads.push([mk(b.x + b.w, 0, b.x + b.w - e, 0), b.x + b.w - e, 0, e + 1, H]);
-    fade = b.ends[step] || 0;
+    // нижний край модели: над подписями
+    floor = wide.matches && H < 480 ? H - 6 : Math.min.apply(null, says.map(function (e) { return e.offsetTop; })) - (wide.matches ? 6 : 10);
+    var sd = $('.side', stage).offsetTop;
+    if (H >= 480 && sd) floor = Math.min(floor, sd - 8);
+    top = 0; heads[4].style.top = '';
+    if (!wide.matches) {
+      // слова не должны прятаться за зубами больше, чем на пятую часть высоты
+      heads.slice(1, 4).forEach(function (e) { top = Math.max(top, e.offsetTop + e.offsetHeight - parseFloat(getComputedStyle(e).fontSize) * 0.34); });
+      var f = parseFloat(getComputedStyle(heads[4]).fontSize), far = far0();
+      heads[4].style.top = Math.max(0, Math.round(floor - (BOT - 110 - END) * far - heads[4].offsetHeight + f * 0.3)) + 'px';
+    }
     if (d !== dir) { dir = d; loadAll(); }
     paint();
   }
+  function far0() { return Math.min(W / 960, (floor - top) / (BOT - TOP), (floor - 20) / (BOT - 110 - END + 60)); }
+  function ease(a, b, t) { t = clamp((t - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); }
+  function place() {
+    var t = cur / (N - 1), s, cx = W / 2, low = 0;
+    if (wide.matches && H >= 480) s = Math.min((floor - H * 0.2) / (BOT - TOP), W * 0.86 / FW);
+    else if (wide.matches) { s = (floor - 8) / (BOT - TOP + 30); cx = W * 0.7; }
+    else {
+      // телефон: в начале и в конце виден весь ряд, в середине крупно имплант
+      var far = far0(), near = Math.min((floor - top) / (BOT - TOP), W / 620);
+      s = far * 1.1 + (near - far * 1.1) * ease(0.04, 0.26, t) + (far - near) * ease(0.82, 0.98, t);
+      low = 110 * (1 - ease(0.04, 0.26, t) + ease(0.82, 0.98, t)); // общий план: модель стоит ниже в кадре, опускаем её к тексту
+    }
+    return { s: s, x: cx - MID * s, y: floor - (BOT - low) * s };
+  }
   function nearest(i) { for (var k = 0; k < N; k++) { if (frames[i - k]) return i - k; if (frames[i + k]) return i + k; } return -1; }
   function paint() {
-    if (!box) return;
-    var a = Math.floor(cur), k = cur - a, b = box;
-    ctx.globalAlpha = 1; ctx.fillStyle = 'rgb(' + BG + ')'; ctx.fillRect(0, 0, W, H);
-    // смешиваем соседние кадры только на ходу; если какого-то ещё нет, берём один ближайший
-    if (k < 0.02 || !frames[a] || !frames[a + 1]) { a = nearest(Math.round(cur)); k = 0; }
-    if (a < 0) return;
-    ctx.drawImage(frames[a], b.x, b.y, b.w, b.h);
-    if (k) { ctx.globalAlpha = k; ctx.drawImage(frames[a + 1], b.x, b.y, b.w, b.h); ctx.globalAlpha = 1; }
-    grads.forEach(function (g) { ctx.fillStyle = g[0]; ctx.fillRect(g[1], g[2], g[3], g[4]); });
-    var f = Math.max(b.y, fade);
-    ctx.fillStyle = 'rgb(' + BG + ')'; ctx.fillRect(0, 0, W, f + 1);
-    ctx.save(); ctx.translate(0, f); ctx.fillStyle = b.top; ctx.fillRect(0, 0, W, b.h1); ctx.restore();
+    var i = nearest(Math.round(cur)), b = place();
+    ctx.clearRect(0, 0, W, H);
+    if (i >= 0) ctx.drawImage(frames[i], b.x, b.y, FW * b.s, FH * b.s);
+    // телефон: пока виден главный заголовок, деталь выезжает из-под него
+    var a = wide.matches ? 0 : 1 - ease(0.09, 0.14, cur / (N - 1));
+    if (a > 0) {
+      var y = heads[0].offsetTop + heads[0].offsetHeight, g = ctx.createLinearGradient(0, y - 12, 0, y + 22);
+      g.addColorStop(0, 'rgba(0,0,0,' + a + ')'); g.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.globalCompositeOperation = 'destination-out'; ctx.fillStyle = g; ctx.fillRect(0, 0, W, y + 22); ctx.globalCompositeOperation = 'source-over';
+    }
   }
   function tick() {
     raf = 0;
-    var d = want - cur, t = box.ends[step] || 0, u = t - fade;
+    var d = want - cur;
     cur = Math.abs(d) < 0.05 ? want : cur + d * 0.22;
-    fade = Math.abs(u) < 1 ? t : fade + u * 0.2;
     paint();
-    if (cur !== want || fade !== t) raf = requestAnimationFrame(tick);
+    if (cur !== want) raf = requestAnimationFrame(tick);
   }
   // p от 0 до 1: сколько пройдено по первому экрану
   function run() { return (hero.offsetHeight - H) * 0.95; }
   function start() { return hero.getBoundingClientRect().top + pageYOffset - parseFloat(getComputedStyle(stage).top); }
   function onScroll() {
     var p = clamp((pageYOffset - start()) / (run() || 1), 0, 1), n = 0;
-    want = Math.round(p * (N - 1));                       // в покое всегда целый кадр, без двоения
+    want = Math.round(p * (N - 1));
     marks.forEach(function (m) { if (p > m) n++; });
     steps.forEach(function (s, i) { s.classList.toggle('on', i === n); });
-    step = n;
     tabs.forEach(function (t, i) {
       t.style.setProperty('--k', clamp((p - marks[i]) / (marks[i + 1] - marks[i]), 0, 1).toFixed(3));
-      t.classList.toggle('now', n === i + 1);
+      if (n === i + 1) t.setAttribute('aria-current', 'step'); else t.removeAttribute('aria-current');
     });
-    if (!raf && (cur !== want || fade !== (box.ends[step] || 0))) raf = requestAnimationFrame(tick);
+    if (!raf && cur !== want) raf = requestAnimationFrame(tick);
   }
   if (root.classList.contains('anim')) {
     var redo = function () { size(); onScroll(); };
@@ -117,6 +105,20 @@
     if (document.fonts && document.fonts.ready) document.fonts.ready.then(redo);
     tabs.forEach(function (t) { t.addEventListener('click', function () { scrollTo({ top: start() + run() * t.dataset.p, behavior: 'smooth' }); }); });
   }
+
+  /* ---------- лечение: большая картинка меняется вместе с шагом ---------- */
+  var shots = all('.scene img'), visits = all('.visits li');
+  var shown = 0, mark = function () {
+    if (innerWidth < 1000) return;
+    var best = 0, d = 1e9;
+    visits.forEach(function (v, k) { var r = v.getBoundingClientRect(), x = Math.abs((r.top + r.bottom - innerHeight) / 2); if (x < d) { d = x; best = k; } });
+    if (best === shown) return;
+    shown = best;
+    [shots, visits].forEach(function (l) { l.forEach(function (e, k) { e.classList.toggle('on', k === best); }); });
+  };
+  addEventListener('scroll', mark, { passive: true });
+  addEventListener('resize', mark);
+  if (visits[0]) { visits[0].classList.add('on'); mark(); }
 
   /* ---------- меню, текущий раздел, нижняя панель ---------- */
   var menu = $('#menu'), burger = $('[data-burger]'), dock = $('[data-dock]'), rest = [$('main'), $('footer')];
